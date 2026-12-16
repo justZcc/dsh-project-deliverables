@@ -515,26 +515,6 @@ export function apply(ctx, config = {}) {
     return writeIndicator.test(cmd)
   }
 
-  function shellLikelyWrites(command) {
-    const cmd = String(command ?? '').trim()
-    if (!cmd) return false
-    if (shellClearlyWrites(cmd)) return true
-    const readOnly = /^(?:Get-|Test-Path\b|Test-|Resolve-Path\b|Resolve-|Join-Path\b|Split-Path\b|Select-|Where-Object\b|Sort-Object\b|Group-Object\b|Measure-Object\b|Format-|Out-String\b|Out-Host\b|Out-Null\b|ConvertTo-|ConvertFrom-|Write-Output\b|Write-Host\b|echo\b|Invoke-RestMethod\b|Invoke-WebRequest\b|ls\b|dir\b|pwd\b|cd\b|Set-Location\b|cat\b|type\b|head\b|tail\b|grep\b|rg\b|findstr\b|stat\b|whoami\b|hostname\b|ipconfig\b|tasklist\b|curl(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*(-I|--head)\b|git\s+(?:-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+)?(?:status|log|diff|show|branch|remote|rev-parse)\b|node\s+--version\b|npm\s+--version\b|pnpm\s+--version\b|python\s+--version\b|["'$]|@?\{|\()/i
-    const normalized = cmd.replace(/\|\|/g, ' ; ')
-    const segments = normalized.split(/[;\n]|&&|\|/).map(part => part.trim()).filter(Boolean)
-    for (const segment of segments) {
-      let candidate = segment.replace(/^\$\w+\s*=\s*/, '').trim()
-      if (readOnly.test(candidate)) continue
-      if (/^["']/.test(candidate)) continue
-      if (/^\(/.test(candidate)) {
-        candidate = candidate.replace(/^\(+/, '')
-        if (readOnly.test(candidate)) continue
-      }
-      return true
-    }
-    return false
-  }
-
   function classify(exec) {
     const name = exec.name
     if (WRITE_TOOLS.has(name)) return { write: true, structured: true }
@@ -607,7 +587,7 @@ export function apply(ctx, config = {}) {
     if (kind.shell) {
       const args = exec.arguments && typeof exec.arguments === 'object' ? exec.arguments : {}
       const command = typeof args.command === 'string' ? args.command : ''
-      if (!shellLikelyWrites(command)) return null
+      if (!shellClearlyWrites(command)) return null
     }
 
     // A subagent's first write binds the top-level conversation's project,
@@ -725,7 +705,6 @@ export function apply(ctx, config = {}) {
         if (!snapshot || snapshot.source?.kind !== 'fallback') return
         const title = String(snapshot.title || '').trim()
         if (!title || parseDatedTitle(title)) return
-        titleProviderPending.delete(id)
         scheduleTitlePrefix(session)
       } catch (error) {
         console.warn('[deliverable-projects] fallback title prefix failed:', error?.message || error)
@@ -741,8 +720,6 @@ export function apply(ctx, config = {}) {
     if (event.type === 'session/title-llm-request') {
       titleProviderPending.add(id)
       clearTimerFor(fallbackTitleTimers, id)
-      const snapshot = titleSnapshotOf(session)
-      if (snapshot?.source?.kind === 'fallback') scheduleFallbackTitlePrefix(session, 12000)
       return
     }
     if (event.type !== 'session/title') return
@@ -762,7 +739,8 @@ export function apply(ctx, config = {}) {
     }
     if (source === 'fallback') {
       if (!title || parseDatedTitle(title)) return
-      scheduleFallbackTitlePrefix(session, titleProviderPending.has(id) ? 12000 : 1500)
+      if (titleProviderPending.has(id)) return
+      scheduleFallbackTitlePrefix(session, 1500)
     }
   })
 

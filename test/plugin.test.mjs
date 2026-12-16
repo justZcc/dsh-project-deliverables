@@ -437,6 +437,17 @@ test('echo 等只读命令不会在未绑定会话凭空创建项目', async () 
   assert.equal(h.titles.get('s-echo'), undefined)
 })
 
+test('只读 PowerShell 脚本（数组赋值/循环/网络查询）不触发项目创建', async () => {
+  const h = createHarness({ titleText: '不应使用' })
+  h.addSession('s-readonly-script')
+  const command = `$names = @('dsh-agent-teams','dsh-team-control'); foreach ($name in $names) { try { $data = Invoke-RestMethod -Uri "https://registry.npmjs.org/$name" -TimeoutSec 30; $data | ConvertTo-Json -Depth 8 } catch { Write-Output "$name failed" } }`
+  const result = await h.tool('pwsh', { command }, 's-readonly-script')
+  assert.equal(result.kind, 'allow')
+  assert.equal(h.projectDirOf(h.workspace).length, 0)
+  assert.equal(h.workingDir.get('s-readonly-script'), h.workspace)
+  assert.equal(h.titles.get('s-readonly-script'), undefined)
+})
+
 test('专用写工具 pptd_write_file 首次调用也创建项目目录并切换工作目录', async () => {
   const h = createHarness({ titleText: '演示文稿项目' })
   h.addSession('s-ppt')
@@ -577,6 +588,24 @@ test('provider 标题到达后使用 provider 标题而不是 fallback', async (
   })
   await new Promise(resolve => setTimeout(resolve, 30))
   assert.equal(h.titles.get('s-chat-provider'), '1215-模型总结标题')
+  assert.equal(h.projectDirOf(h.workspace).length, 0)
+})
+
+test('标题模型请求已发出但一直不返回时，不固定 fallback 标题', async () => {
+  const h = createHarness()
+  const createdAt = new Date(2026, 11, 15, 12, 0, 0).getTime()
+  h.addSession('s-fallback-wait', { createdAt })
+  const session = h.sessions.get('s-fallback-wait')
+  h.setTitle('s-fallback-wait', '我现在的想法是这样的，我有', 'fallback')
+  await h.emit('session/event', session, {
+    type: 'session/title',
+    time: Date.now(),
+    data: { title: '我现在的想法是这样的，我有', source: { kind: 'fallback' } },
+  })
+  await h.emit('session/event', session, { type: 'session/title-llm-request' })
+  await new Promise(resolve => setTimeout(resolve, 1700))
+  assert.equal(h.titles.get('s-fallback-wait'), '我现在的想法是这样的，我有')
+  assert.equal(h.titleSources.get('s-fallback-wait'), 'fallback')
   assert.equal(h.projectDirOf(h.workspace).length, 0)
 })
 
