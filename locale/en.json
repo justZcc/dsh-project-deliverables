@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Project Organizer",
+    "description": "Organizes sessions, deliverable folders, and project groups. The first file write creates an MMDD-topic folder and title, new conversations can reuse an existing project folder, and multi-session projects appear as grouped nodes in the sidebar."
+  }
+}

@@ -1,0 +1,4 @@
+- insert:
+    - id: project-deliverables
+      name: dsh-project-deliverables
+      config: {}
