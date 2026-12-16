@@ -41,6 +41,36 @@ window.__ModuleLoader__.load({
       })
     }
 
+    function StateDot({ state, size }) {
+      if (state === 'ongoing') {
+        const edge = size || 14
+        return h('span', {
+          className: 'dshr-stateLoader',
+          'data-state': 'ongoing',
+          style: {
+            width: edge,
+            height: edge,
+            '--dshr-state-dot-stroke': `${edge / 12}px`,
+            '--dshr-state-dot-inset': `${edge / 16}px`,
+          },
+          'aria-hidden': 'true',
+        },
+          h('span', { className: 'dshr-stateLoaderTrack' }),
+          h('span', { className: 'dshr-stateLoaderRotor' },
+            h('span', { className: 'dshr-stateLoaderClip', 'data-side': 'left' },
+              h('span', { className: 'dshr-stateLoaderArc' })),
+            h('span', { className: 'dshr-stateLoaderClip', 'data-side': 'right' },
+              h('span', { className: 'dshr-stateLoaderArc' }))))
+      }
+      const edge = size || 10
+      return h('span', {
+        className: 'dshr-stateDot',
+        'data-state': state || 'idle',
+        style: { width: edge, height: edge },
+        'aria-hidden': 'true',
+      })
+    }
+
     function normPath(p) {
       const value = String(p || '').replace(/\\/g, '/').replace(/\/+$/, '')
       return /^[a-z]:\//i.test(value) || value.startsWith('//') ? value.toLowerCase() : value
@@ -131,8 +161,27 @@ window.__ModuleLoader__.load({
 .dshr-rowIconBtn:focus-visible { outline-offset:-2px; }
 @media (hover:hover) { .dshr-rowIconBtn:hover { color:var(--dsw-alias-label-primary); } }
 .dshr-sessionRow.archived .dshr-title { color:var(--dsw-alias-label-caption); }
-.dshr-spinner { width:10px; height:10px; border-radius:50%; border:1.5px solid var(--dsw-alias-label-caption); border-right-color:transparent; animation:dshr-spin 1s linear infinite; }
-@keyframes dshr-spin { to { transform:rotate(360deg); } }
+.dshr-stateDot { position:relative; display:inline-block; flex:none; }
+.dshr-stateDot::after { content:''; position:absolute; inset:20%; border-radius:50%; background:currentColor; }
+.dshr-stateDot[data-state='done'] { color:var(--dsw-alias-state-success-primary); }
+.dshr-stateDot[data-state='warning'] { color:var(--dsw-alias-state-warn-primary); }
+.dshr-stateDot[data-state='error'] { color:var(--dsw-alias-state-error-primary); }
+.dshr-stateDot[data-state='idle'] { color:var(--dsw-alias-state-idle-primary); }
+.dshr-stateLoader { position:relative; display:inline-block; flex:none; color:var(--dsw-alias-label-tertiary); }
+.dshr-stateLoaderTrack, .dshr-stateLoaderArc { position:absolute; box-sizing:border-box; border:var(--dshr-state-dot-stroke) solid currentColor; border-radius:50%; }
+.dshr-stateLoaderTrack { inset:var(--dshr-state-dot-inset); opacity:0.25; }
+.dshr-stateLoaderRotor { position:absolute; inset:0; animation:dshr-state-dot-rotate 1.5s linear infinite; will-change:transform; }
+.dshr-stateLoaderClip { position:absolute; top:0; width:50%; height:100%; overflow:hidden; }
+.dshr-stateLoaderClip[data-side='left'] { left:0; }
+.dshr-stateLoaderClip[data-side='right'] { right:0; }
+.dshr-stateLoaderArc { top:var(--dshr-state-dot-inset); width:calc(200% - 2 * var(--dshr-state-dot-inset)); height:calc(100% - 2 * var(--dshr-state-dot-inset)); forced-color-adjust:none; will-change:transform; }
+.dshr-stateLoaderClip[data-side='left'] .dshr-stateLoaderArc { left:var(--dshr-state-dot-inset); border-color:currentColor transparent transparent currentColor; transform:rotate(81deg); animation:dshr-state-dot-breathe-left 1.5s ease-in-out infinite; }
+.dshr-stateLoaderClip[data-side='right'] .dshr-stateLoaderArc { right:var(--dshr-state-dot-inset); border-color:currentColor currentColor transparent transparent; transform:rotate(-81deg); animation:dshr-state-dot-breathe-right 1.5s ease-in-out infinite; }
+@keyframes dshr-state-dot-rotate { to { transform:rotate(360deg); } }
+@keyframes dshr-state-dot-breathe-left { 0%, 100% { transform:rotate(99deg); } 50% { transform:rotate(62.5deg); } }
+@keyframes dshr-state-dot-breathe-right { 0%, 100% { transform:rotate(-99deg); } 50% { transform:rotate(-62.5deg); } }
+@media (prefers-reduced-motion: reduce) { .dshr-stateLoaderRotor, .dshr-stateLoaderClip[data-side='left'] .dshr-stateLoaderArc, .dshr-stateLoaderClip[data-side='right'] .dshr-stateLoaderArc { animation:none; will-change:auto; } }
+.dshr-visuallyHidden { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 .dshr-empty { padding:8px 8px 8px calc(var(--dsh-sidebar-row-padding) + 22px); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; }
 .dshr-notice { margin:0 8px 4px; color:var(--dsw-alias-state-error-primary); font-size:12px; line-height:18px; white-space:pre-wrap; }
 .dshr-projectGroup > .dshr-projectRow .dshr-folder { color:var(--dsw-alias-label-tertiary); }
@@ -173,13 +222,14 @@ window.__ModuleLoader__.load({
 
     function SidebarWorkspaces(props) {
       const {
-        wide, expandSidebar, useWorkspaces, useSessions, usePanelInfo,
+        wide, expandSidebar, useWorkspaces, useSessions, usePanelInfo, useSessionStatus,
         openSession, startSession, renameSession, archiveSession, unarchiveSession,
         createWorkspace, pickDirectory,
       } = props
       const wsSnap = useWorkspaces(s => s)
       const sessSnap = useSessions(s => s)
       const panelActive = usePanelInfo(info => info.activePanelId !== null)
+      const statusMap = useSessionStatus(s => s)
       const [projectState, setProjectState] = useState(null)
       const [loadError, setLoadError] = useState('')
       const [actionError, setActionError] = useState('')
@@ -347,11 +397,53 @@ window.__ModuleLoader__.load({
             }, Icon({ name: 'addFolder', size: 18 }))))
       }
 
+      const statusesFor = (session) => {
+        const id = sid(session)
+        const status = statusMap?.get?.(id)
+        const pendingKind = status?.pendingInteraction?.kind
+        const pending = pendingKind === 'approval' || pendingKind === 'plan-review' || pendingKind === 'question'
+          ? pendingKind
+          : undefined
+        const running = status?.running ?? session.running === true
+        const completed = status?.completionUnread === true
+        const failed = status?.completionFailed === true
+        const catalog = sessSnap?.projectionsBySession?.[id]?.values?.subagentCatalog
+        let subagentCount = 0
+        if (Array.isArray(catalog)) {
+          for (const child of catalog) {
+            const childId = child?.id || child?.sessionId
+            if (!childId) continue
+            const childStatus = statusMap?.get?.(childId)
+            const childRunning = childStatus?.running ?? byId[childId]?.running === true
+            if (childRunning) subagentCount += 1
+          }
+        }
+        const subagents = subagentCount === 0
+          ? undefined
+          : { state: 'ongoing', label: `${subagentCount} 个子智能体运行中` }
+        let pendingStatus
+        if (pending === 'approval') pendingStatus = { state: 'warning', label: '等待审批', trailingLabel: '待审批' }
+        else if (pending === 'plan-review') pendingStatus = { state: 'warning', label: '计划待审', trailingLabel: '计划待审' }
+        else if (pending === 'question') pendingStatus = { state: 'warning', label: '等待回答', trailingLabel: '待回答' }
+        const completion = failed ? { state: 'error', label: '运行出错' } : { state: 'done', label: '未读' }
+        const unread = completed ? [completion] : []
+        if (pendingStatus) return subagents ? [pendingStatus, subagents, ...unread] : [pendingStatus, ...unread]
+        if (running) {
+          const primary = { state: 'ongoing', label: '进行中' }
+          return subagents ? [primary, subagents, ...unread] : [primary, ...unread]
+        }
+        if (subagents) return [subagents, ...unread]
+        if (completed) return [completion]
+        return [{ state: 'idle', label: '空闲' }]
+      }
+
       const renderSession = (session, project, indent) => {
         const id = sid(session)
         const archived = archivedSet.has(id)
         const selected = id === currentId
-        const running = session.running === true && !archived
+        const statuses = statusesFor(session)
+        const primary = statuses[0]
+        const showStatus = !archived && primary.state !== 'idle'
         const title = session.displayTitle || session.title || '新会话'
         return div({
           key: `s-${id}`,
@@ -369,7 +461,11 @@ window.__ModuleLoader__.load({
             }
           },
         },
-          span({ className: 'dshr-slot' }, running ? span({ className: 'dshr-spinner' }) : null),
+          span({ className: 'dshr-slot' },
+            showStatus ? h(StateDot, { state: primary.state }) : null,
+            showStatus
+              ? statuses.map(status => span({ className: 'dshr-visuallyHidden', key: status.label }, status.label))
+              : null),
           span({
             className: 'dshr-title',
             onDoubleClick: (event) => {
@@ -379,7 +475,7 @@ window.__ModuleLoader__.load({
           }, title),
           !session.blank
             ? span({ className: 'dshr-rowResting' },
-              span({ className: 'dshr-time' }, relativeTime(session.updatedAt)))
+              span({ className: 'dshr-time' }, primary.trailingLabel || relativeTime(session.updatedAt)))
             : null,
           !session.blank
             ? span({ className: 'dshr-rowActions', onClick: (event) => event.stopPropagation() },
