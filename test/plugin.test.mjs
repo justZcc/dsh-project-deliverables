@@ -209,7 +209,7 @@ test('首次相对路径写入：生成 MMDD 主题、建目录、设标题、�
   assert.equal(state.bindings['s-root'], projects[0].id)
 })
 
-test('已绑定后：目录内可写，目录外被拒绝，目录失效被拒绝', async () => {
+test('已绑定后：目录内外都可写（由 DSH 权限约束），目录失效仍被拒绝', async () => {
   const h = createHarness({ titleText: '守卫测试' })
   h.addSession('s-guard')
   await h.tool('write', { file_path: 'docs/a.md' }, 's-guard')
@@ -217,26 +217,40 @@ test('已绑定后：目录内可写，目录外被拒绝，目录失效被拒�
   assert.equal((await h.tool('write', { file_path: 'docs/a.md' }, 's-guard')).kind, 'allow')
   assert.equal((await h.tool('write', { file_path: path.join(projectDir, 'docs', 'b.md') }, 's-guard')).kind, 'allow')
   const outside = await h.tool('write', { file_path: path.join(h.workspace, 'outside.md') }, 's-guard')
-  assert.equal(outside.kind, 'deny')
-  assert.match(outside.reason, /项目目录/)
+  assert.equal(outside.kind, 'allow')
   const patchOutside = await h.tool('apply_patch', { input: `*** Begin Patch\n*** Add File: ../evil.md\n+x\n*** End Patch` }, 's-guard')
-  assert.equal(patchOutside.kind, 'deny')
+  assert.equal(patchOutside.kind, 'allow')
   fs.rmSync(projectDir, { recursive: true, force: true })
   const stale = await h.tool('write', { file_path: 'docs/c.md' }, 's-guard')
   assert.equal(stale.kind, 'deny')
   assert.match(stale.reason, /已失效/)
 })
 
-test('首次写入绝对路径落在旧工作区外：创建项目后拒绝重试', async () => {
+test('未绑定会话首次写入工作区外绝对路径：视为外部操作，不建项目', async () => {
   const h = createHarness({ titleText: '绝对路径测试' })
   h.addSession('s-abs')
-  const result = await h.tool('write', { file_path: path.join(h.workspace, 'outside.md') }, 's-abs')
-  assert.equal(result.kind, 'deny')
-  assert.match(result.reason, /已创建项目目录/)
-  assert.equal(h.projectDirOf(h.workspace).length, 1)
+  const external = path.join(h.base, 'external', 'AGENTS.md')
+  const result = await h.tool('write', { file_path: external }, 's-abs')
+  assert.equal(result.kind, 'allow')
+  assert.equal(h.projectDirOf(h.workspace).length, 0)
+  assert.equal(h.workingDir.get('s-abs'), h.workspace)
+  const state = await h.http('GET', 'state')
+  assert.equal(state.body.bindings['s-abs'], undefined)
+  assert.equal(state.body.projects.length, 0)
+  const later = await h.tool('write', { file_path: 'docs/retry.md' }, 's-abs')
+  assert.equal(later.kind, 'allow')
   assert.notEqual(h.workingDir.get('s-abs'), h.workspace)
-  const retry = await h.tool('write', { file_path: path.join(h.workingDir.get('s-abs'), 'docs', 'retry.md') }, 's-abs')
-  assert.equal(retry.kind, 'allow')
+  assert.equal(h.projectDirOf(h.workspace).length, 1)
+})
+
+test('未绑定会话首次 apply_patch 写工作区外相对路径：不建项目', async () => {
+  const h = createHarness({ titleText: '相对外部路径' })
+  h.addSession('s-ext-patch')
+  const result = await h.tool('apply_patch', {
+    input: `*** Begin Patch\n*** Add File: ../AGENTS.md\n+hello\n*** End Patch`,
+  }, 's-ext-patch')
+  assert.equal(result.kind, 'allow')
+  assert.equal(h.projectDirOf(h.workspace).length, 0)
 })
 
 test('新会话通过 HTTP 绑定已有项目：不新建目录、不改会话标题、跨工作区拒绝', async () => {
@@ -300,19 +314,16 @@ test('shell 首次写入：创建项目并允许相对写入；URL 读取不误�
   assert.equal(h.projectDirOf(h.workspace).length, 1)
 })
 
-test('shell 已绑定：目录外绝对路径、相对上级、外部 workdir 均拒绝', async () => {
+test('shell 已绑定：项目外写入与外部 workdir 交由 DSH 权限约束，不再被插件拒绝', async () => {
   const h = createHarness({ titleText: 'Shell守卫' })
   h.addSession('s-shell2')
   await h.tool('pwsh', { command: 'Set-Content -Path notes.txt -Value hi' }, 's-shell2')
-  const projectDir = h.workingDir.get('s-shell2')
   const abs = await h.tool('pwsh', { command: `Set-Content -Path '${path.join(h.workspace, 'evil.txt')}' -Value x` }, 's-shell2')
-  assert.equal(abs.kind, 'deny')
+  assert.equal(abs.kind, 'allow')
   const rel = await h.tool('pwsh', { command: `Set-Content -Path '..\\evil.txt' -Value x` }, 's-shell2')
-  assert.equal(rel.kind, 'deny')
+  assert.equal(rel.kind, 'allow')
   const workdir = await h.tool('pwsh', { command: 'Get-ChildItem', workdir: h.workspace }, 's-shell2')
-  assert.equal(workdir.kind, 'deny')
-  const inside = await h.tool('pwsh', { command: `Set-Content -Path '${path.join(projectDir, 'ok.txt')}' -Value x` }, 's-shell2')
-  assert.equal(inside.kind, 'allow')
+  assert.equal(workdir.kind, 'allow')
   const url = await h.tool('pwsh', { command: 'Invoke-RestMethod http://127.0.0.1:61145/dsh-deliverable-projects/state' }, 's-shell2')
   assert.equal(url.kind, 'allow')
 })
@@ -437,14 +448,23 @@ test('专用写工具 pptd_write_file 首次调用也创建项目目录并切换
   assert.equal(h.projectDirOf(h.workspace).length, 1)
 })
 
-test('专用写工具的输出绝对路径在项目外时被拒绝（先创建项目）', async () => {
+test('专用写工具输出到工作区内绝对路径：仍创建项目且不再拦截', async () => {
   const h = createHarness({ titleText: '导出项目' })
   h.addSession('s-export')
   const outsideOutput = path.join(h.workspace, 'output')
   const result = await h.tool('pptx_master_export', { title: 'x', output_directory: outsideOutput }, 's-export')
-  assert.equal(result.kind, 'deny')
-  assert.match(result.reason, /已创建项目目录/)
+  assert.equal(result.kind, 'allow')
   assert.equal(h.projectDirOf(h.workspace).length, 1)
+})
+
+test('专用写工具首次输出到工作区外：视为外部操作，不建项目', async () => {
+  const h = createHarness({ titleText: '外部导出' })
+  h.addSession('s-export-out')
+  const outsideOutput = path.join(h.base, 'external-output')
+  const result = await h.tool('pptx_master_export', { title: 'x', output_directory: outsideOutput }, 's-export-out')
+  assert.equal(result.kind, 'allow')
+  assert.equal(h.projectDirOf(h.workspace).length, 0)
+  assert.equal(h.workingDir.get('s-export-out'), h.workspace)
 })
 
 test('已绑定会话的任何工具调用都会把偏离的工作目录同步回项目目录', async () => {

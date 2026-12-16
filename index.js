@@ -535,17 +535,6 @@ export function apply(ctx, config = {}) {
     return false
   }
 
-  function shellOutsideAbsolutePath(command, projectDir) {
-    const text = String(command ?? '')
-    const matches = text.match(/(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^\s'";|&)]*/g) || []
-    for (const match of matches) {
-      if (match.length < 3) continue
-      const target = norm(match)
-      if (!isInside(projectDir, target)) return target
-    }
-    return null
-  }
-
   function classify(exec) {
     const name = exec.name
     if (WRITE_TOOLS.has(name)) return { write: true, structured: true }
@@ -571,51 +560,6 @@ export function apply(ctx, config = {}) {
     }
     visit(args, 0)
     return out
-  }
-
-  function validationFailure(project, target, createdNow) {
-    return {
-      kind: 'deny',
-      reason: createdNow
-        ? `已创建项目目录 ${project.path}。请在该目录内写文件（使用相对路径或基于新工作目录的路径）后重试。`
-        : `交付文件必须写入项目目录 ${project.path}，当前目标在目录外：${target}`,
-    }
-  }
-
-  function validateWrite(exec, kind, session, project, createdNow) {
-    const cwd = ctx.workingDirectory.get(session)
-    if (kind.shell) {
-      const args = exec.arguments && typeof exec.arguments === 'object' ? exec.arguments : {}
-      const command = typeof args.command === 'string' ? args.command : ''
-      if (typeof args.workdir === 'string' && args.workdir.trim()) {
-        const workdir = resolveFrom(project.path, args.workdir)
-        if (!isInside(project.path, workdir)) {
-          return { kind: 'deny', reason: `工作目录必须在项目目录 ${project.path} 内：${workdir}` }
-        }
-      }
-      if (shellClearlyWrites(command)) {
-        if (/(?:^|[\s"'=(,:])(?:\.\.[\\/]|~[\\/])/.test(command)) {
-          return { kind: 'deny', reason: `写入命令不能通过相对上级目录或用户目录写到项目目录之外。项目目录：${project.path}` }
-        }
-        const outside = shellOutsideAbsolutePath(command, project.path)
-        if (outside) {
-          return {
-            kind: 'deny',
-            reason: createdNow
-              ? `已创建项目目录 ${project.path}。写入命令包含项目目录外的绝对路径：${outside}`
-              : `写入命令包含项目目录外的绝对路径：${outside}。项目目录：${project.path}`,
-          }
-        }
-      }
-      return null
-    }
-    const targets = kind.structured
-      ? structuredTargets(exec.name, exec.arguments, cwd)
-      : extraTargets(exec.arguments, cwd)
-    for (const target of targets) {
-      if (!isInside(project.path, target)) return validationFailure(project, target, createdNow)
-    }
-    return null
   }
 
   const chains = new Map()
@@ -656,8 +600,7 @@ export function apply(ctx, config = {}) {
           return { kind: 'deny', reason: `无法切换到项目目录 ${project.path}：${error?.message || error}` }
         }
       }
-      if (!kind.write) return null
-      return validateWrite(exec, kind, session, project, false)
+      return null
     }
 
     if (!kind.write) return null
@@ -670,15 +613,26 @@ export function apply(ctx, config = {}) {
     // A subagent's first write binds the top-level conversation's project,
     // so the project appears once and every member shares its deliverable directory.
     const root = rootSessionOf(session)
+    const ws = workspaceForSession(root)
+    const rootCwd = ctx.workingDirectory.get(root)
+    const workspaceRoot = ws ? ws.path : rootCwd
+    if (!kind.shell) {
+      const cwdNow = ctx.workingDirectory.get(session)
+      const targets = kind.structured
+        ? structuredTargets(exec.name, exec.arguments, cwdNow)
+        : extraTargets(exec.arguments, cwdNow)
+      // An explicit write to paths outside the workspace is an external-file
+      // operation, not a project deliverable: leave the session unbound and
+      // let DSH's own permission settings decide whether the write is allowed.
+      if (targets.length > 0 && targets.every(target => !isInside(workspaceRoot, target))) {
+        return null
+      }
+    }
     const rootAgent = getAgent(root.id) || (root.id === session.id ? agent : undefined)
     if (!rootAgent) {
       return { kind: 'deny', reason: '无法创建项目目录：找不到会话对应的 Agent。' }
     }
-    const ws = workspaceForSession(root)
-    const rootCwd = ctx.workingDirectory.get(root)
-    const workspaceRoot = ws ? ws.path : rootCwd
     const relativeRoot = ws ? path.relative(ws.path, rootCwd) : ''
-    let createdNow = false
     if (ws && existsDir(rootCwd) && !samePath(rootCwd, ws.path) && isInside(ws.path, rootCwd)
       && relativeRoot !== '' && !relativeRoot.includes(path.sep)) {
       // The session already works inside an existing task directory (for example
@@ -686,7 +640,6 @@ export function apply(ctx, config = {}) {
       project = adoptProject(root, rootCwd, ws.path)
     } else {
       project = await createProjectForSession(root, rootAgent, workspaceRoot, exec.signal)
-      createdNow = true
     }
     if (!existsDir(project.path)) {
       return { kind: 'deny', reason: `项目目录已失效：${project.path}。` }
@@ -699,7 +652,7 @@ export function apply(ctx, config = {}) {
         return { kind: 'deny', reason: `无法切换到项目目录 ${project.path}：${error?.message || error}` }
       }
     }
-    return validateWrite(exec, kind, session, project, createdNow)
+    return null
   }
 
   // Refresh the working directory of a resumed session as soon as its Agent starts.
